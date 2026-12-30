@@ -2,7 +2,6 @@ package com.cadence.app
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,10 +22,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,7 +35,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -229,27 +226,6 @@ fun CadenceApp(
 
     val palette = ThemeColors.palettes[themeIndex]
 
-    // Текущий поворот экрана. Следим через DisplayListener, потому что при перевороте
-    // из одного горизонтального положения сразу в другое конфигурация не меняется.
-    val view = LocalView.current
-    var rotation by remember {
-        mutableIntStateOf(view.display?.rotation ?: android.view.Surface.ROTATION_0)
-    }
-    DisposableEffect(view) {
-        val displayManager =
-            view.context.getSystemService(android.content.Context.DISPLAY_SERVICE) as DisplayManager
-        val listener = object : DisplayManager.DisplayListener {
-            override fun onDisplayAdded(displayId: Int) {}
-            override fun onDisplayRemoved(displayId: Int) {}
-            override fun onDisplayChanged(displayId: Int) {
-                view.display?.let { rotation = it.rotation }
-            }
-        }
-        displayManager.registerDisplayListener(listener, null)
-        view.display?.let { rotation = it.rotation }
-        onDispose { displayManager.unregisterDisplayListener(listener) }
-    }
-
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = palette.background
@@ -341,48 +317,47 @@ fun CadenceApp(
                 }
         ) {
             if (isSpeedVisible) {
-                // Экран поровну пополам, без разделительных линий. Каждое число
-                // остаётся на своей физической половине телефона и поворачивается на месте:
-                // вертикально каденс сверху, скорость снизу; горизонтально — слева и справа
-                val cadenceHalf: @Composable (Modifier) -> Unit = { halfModifier ->
-                    Box(
-                        modifier = halfModifier.clipToBounds(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ScaledNumberText(
-                            text = cadence.toString(),
-                            color = palette.text,
-                            targetFontSizeSp = fontSizeSp
-                        )
-                    }
-                }
-                val speedHalf: @Composable (Modifier) -> Unit = { halfModifier ->
-                    Box(
-                        modifier = halfModifier.clipToBounds(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ScaledNumberText(
-                            text = speedKmh.roundToInt().toString(),
-                            color = palette.text,
-                            targetFontSizeSp = fontSizeSp
-                        )
-                    }
-                }
+                // Экран поровну пополам, без разделительных линий.
+                // Вертикально: сверху каденс, снизу скорость.
+                // Горизонтально: слева каденс, справа скорость
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isLandscape = maxWidth > maxHeight
 
-                when (rotation) {
-                    // Верх телефона смотрит влево -> каденс слева
-                    android.view.Surface.ROTATION_90 -> Row(modifier = Modifier.fillMaxSize()) {
-                        cadenceHalf(Modifier.fillMaxHeight().weight(1f))
-                        speedHalf(Modifier.fillMaxHeight().weight(1f))
+                    val cadenceHalf: @Composable (Modifier) -> Unit = { halfModifier ->
+                        Box(
+                            modifier = halfModifier.clipToBounds(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ScaledNumberText(
+                                text = cadence.toString(),
+                                color = palette.text,
+                                targetFontSizeSp = fontSizeSp
+                            )
+                        }
                     }
-                    // Верх телефона смотрит вправо -> каденс справа
-                    android.view.Surface.ROTATION_270 -> Row(modifier = Modifier.fillMaxSize()) {
-                        speedHalf(Modifier.fillMaxHeight().weight(1f))
-                        cadenceHalf(Modifier.fillMaxHeight().weight(1f))
+                    val speedHalf: @Composable (Modifier) -> Unit = { halfModifier ->
+                        Box(
+                            modifier = halfModifier.clipToBounds(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ScaledNumberText(
+                                text = speedKmh.roundToInt().toString(),
+                                color = palette.text,
+                                targetFontSizeSp = fontSizeSp
+                            )
+                        }
                     }
-                    else -> Column(modifier = Modifier.fillMaxSize()) {
-                        cadenceHalf(Modifier.fillMaxWidth().weight(1f))
-                        speedHalf(Modifier.fillMaxWidth().weight(1f))
+
+                    if (isLandscape) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            cadenceHalf(Modifier.fillMaxHeight().weight(1f))
+                            speedHalf(Modifier.fillMaxHeight().weight(1f))
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            cadenceHalf(Modifier.fillMaxWidth().weight(1f))
+                            speedHalf(Modifier.fillMaxWidth().weight(1f))
+                        }
                     }
                 }
             } else {
