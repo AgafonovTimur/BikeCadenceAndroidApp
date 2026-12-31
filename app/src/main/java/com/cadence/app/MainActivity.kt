@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -232,8 +231,8 @@ fun CadenceApp(
     // Сохраняется между запусками через SharedPreferences (см. MainActivity.kt).
     var fontSizeSp by remember { mutableFloatStateOf(initialFontSize) }
 
-    // Режим отображения скорости — включается/выключается тремя одновременными
-    // касаниями экрана. GPS работает только пока этот режим включён.
+    // Режим отображения скорости — включается/выключается тапом двумя
+    // пальцами. GPS работает только пока этот режим включён.
     var isSpeedVisible by remember { mutableStateOf(false) }
 
     val palette = ThemeColors.palettes[themeIndex]
@@ -290,55 +289,61 @@ fun CadenceApp(
                 .graphicsLayer { alpha = contentAlpha.value }
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
 
-                        var totalDrag = 0f
+                        var maxPointers = 1
                         var isZoomGesture = false
                         var threeFingerHandled = false
+                        var startDistance = 0f
                         var prevDistance = 0f
+                        var hasMoved = false
+                        var lastEventTime = down.uptimeMillis
+                        val startPositions = mutableMapOf(down.id to down.position)
 
                         while (true) {
                             val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                            event.changes.forEach { change ->
+                                val start = startPositions.getOrPut(change.id) { change.position }
+                                if ((change.position - start).getDistance() > viewConfiguration.touchSlop) {
+                                    hasMoved = true
+                                }
+                                lastEventTime = change.uptimeMillis
+                            }
                             val pressed = event.changes.filter { it.pressed }
+                            maxPointers = maxOf(maxPointers, pressed.size)
 
                             when {
                                 pressed.size >= 3 -> {
-                                    // Три и более одновременных касания -> переключаем
-                                    // отображение скорости. Срабатывает один раз за жест.
-                                    if (!threeFingerHandled) {
-                                        isSpeedVisible = !isSpeedVisible
-                                        if (isSpeedVisible) {
-                                            onSpeedEnabled()
-                                        } else {
-                                            onSpeedDisabled()
-                                        }
+                                    // Три и более одновременных касания -> следующая тема
+                                    // по кругу. Срабатывает один раз за жест.
+                                    if (!threeFingerHandled && !isZoomGesture) {
+                                        themeIndex = (themeIndex + 1) % 3
                                         threeFingerHandled = true
                                     }
                                     pressed.forEach { it.consume() }
                                 }
                                 pressed.size == 2 && !threeFingerHandled -> {
-                                    // Два пальца на экране -> режим масштабирования,
-                                    // работает в любой точке экрана
-                                    isZoomGesture = true
                                     val p1 = pressed[0].position
                                     val p2 = pressed[1].position
                                     val dx = p1.x - p2.x
                                     val dy = p1.y - p2.y
                                     val distance = sqrt(dx * dx + dy * dy)
 
-                                    if (prevDistance > 0f) {
+                                    if (startDistance == 0f) startDistance = distance
+
+                                    // Масштабирование начинается, только когда расстояние между
+                                    // пальцами заметно изменилось, иначе это может быть тап
+                                    if (!isZoomGesture &&
+                                        abs(distance - startDistance) > viewConfiguration.touchSlop
+                                    ) {
+                                        isZoomGesture = true
+                                    } else if (isZoomGesture && prevDistance > 0f) {
                                         val zoomChange = distance / prevDistance
                                         fontSizeSp =
                                             (fontSizeSp * zoomChange).coerceIn(30f, 500f)
                                     }
                                     prevDistance = distance
                                     pressed.forEach { it.consume() }
-                                }
-                                pressed.size == 1 && !isZoomGesture && !threeFingerHandled -> {
-                                    // Один палец в любой точке экрана — свайп смены темы
-                                    val change = pressed[0]
-                                    totalDrag += change.positionChange().x
-                                    change.consume()
                                 }
                             }
 
@@ -348,23 +353,18 @@ fun CadenceApp(
                         }
 
                         when {
-                            threeFingerHandled -> {
-                                // Переключение скорости уже обработано выше
-                            }
                             isZoomGesture -> {
                                 // Жест масштабирования завершён — сохраняем итоговый размер
                                 onFontSizeChanged(fontSizeSp)
                             }
-                            else -> {
-                                when {
-                                    totalDrag < -100f -> {
-                                        // свайп влево -> предыдущая тема по кругу
-                                        themeIndex = (themeIndex + 2) % 3
-                                    }
-                                    totalDrag > 100f -> {
-                                        // свайп вправо -> следующая тема по кругу
-                                        themeIndex = (themeIndex + 1) % 3
-                                    }
+                            // Короткий тап двумя пальцами без движения -> скорость
+                            maxPointers == 2 && !hasMoved &&
+                                    lastEventTime - down.uptimeMillis < 350L -> {
+                                isSpeedVisible = !isSpeedVisible
+                                if (isSpeedVisible) {
+                                    onSpeedEnabled()
+                                } else {
+                                    onSpeedDisabled()
                                 }
                             }
                         }
